@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- Sets page metadata and loads shared assets. -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radon & Lung Health Explorer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css?v=footer4">
+  <script src="d3/d3.v3.js"></script>
+</head>
+<body>
+  <!-- Displays the title and any data loading errors. -->
+  <header class="topbar">
+    <div class="header-tools">
+      <button id="filters-toggle" aria-controls="filters" aria-expanded="false">County filters</button>
+      <button id="clear-only" hidden>Clear brush</button>
+    </div>
+    <div class="title-block">
+      <h1>Radon &amp; Lung Health Explorer</h1>
+      <p class="intro">Explore county-level patterns in environmental radon potential and lung-health indicators across the United States.</p>
+      <p class="load-error" id="load-error" role="alert" hidden></p>
+    </div>
+    <div class="header-tools header-right">
+      <button id="sources-button" aria-haspopup="dialog" aria-controls="sources">Sources</button>
+      <button id="guide">How to read</button>
+      <button id="records">View counties</button>
+    </div>
+  </header>
+  <main>
+    <!-- Keeps the filters near the charts. -->
+    <section id="filters" aria-label="County filters" hidden>
+      <label>State<select id="state-picker" aria-label="Toggle a state"></select></label>
+      <label>County type<select id="setting"><option value="all">All counties</option>
+        <option value="metro">Urban / metro</option><option value="rural">Rural / nonmetro</option></select></label>
+      <label>Household income<select id="income"><option value="all">All incomes</option>
+        <option value="low">Under $60k</option><option value="high">$60k or more</option><option value="missing">Unavailable</option></select></label>
+      <label>Poverty rate<select id="poverty"><option value="all">All rates</option>
+        <option value="low">Under 15%</option><option value="high">15% or more</option><option value="missing">Unavailable</option></select></label>
+    </section>
+    <!-- Shows summary counts and the reset button. -->
+    <section class="metrics-strip" aria-label="Dataset summary">
+      <div class="metrics-group" aria-live="polite">
+        <div><span class="metric-number" id="record-count">—</span><span class="metric-label">Counties before zone and brush</span></div>
+        <div><span class="metric-number" id="county-count">—</span><span class="metric-label">Counties in active view</span></div>
+        <div><span class="metric-number" id="state-count">51</span><span class="metric-label">States / DC selected</span></div>
+      </div>
+      <button id="clear-brush" class="secondary">Reset all</button>
+    </section>
+    <!-- Groups the six charts that main.js draws. -->
+    <section class="dashboard-grid">
+      <!-- Shows the state map and selection controls. -->
+      <article class="panel map-panel">
+        <div class="panel-heading map-panel-heading">
+          <div class="map-heading-copy"><h2>Geographic Overview</h2><p class="panel-subtitle" id="map-subtitle">Share of counties by EPA radon zone</p></div>
+          <div class="panel-controls"><select id="map-metric" aria-label="Map radon zone or health indicator"></select><button id="clear-selection" class="secondary">Reset map</button></div>
+        </div>
+        <div id="selected-states" class="selected-states" aria-live="polite"></div>
+        <div id="map-chart" class="chart map-chart"></div>
+        <p class="footnote" id="map-footnote">Map shows county radon potential, not measured home exposure.</p>
+      </article>
+      <!-- Compares county averages across radon zones. -->
+      <article class="panel">
+        <div class="panel-heading"><h2>Health by Radon Zone</h2><select id="bar-metric" aria-label="Bar chart health indicator"></select></div>
+        <div class="comparison">
+          <label>Group by
+            <select id="breakdown">
+              <option value="none">None</option>
+              <option value="setting">County type</option>
+              <option value="income">Income</option>
+              <option value="poverty">Poverty</option>
+            </select>
+          </label>
+          <div class="zone-legend" id="zone-color-key"></div>
+        </div>
+        <div id="bar-chart" class="chart"></div>
+        <p class="footnote" id="bar-subtitle">Click a bar to filter by zone.</p>
+      </article>
+      <!-- Plots county values and provides axis controls. -->
+      <article class="panel scatter-panel">
+        <div class="panel-heading scatter-panel-heading">
+          <div class="scatter-heading-copy">
+            <h2>County-Level Relationships Scatterplot</h2>
+            <p class="panel-subtitle" id="scatter-subtitle">Drag to select counties</p>
+          </div>
+          <div class="scatter-toolbar">
+            <label><span>X:</span><select id="scatter-x-metric" aria-label="Scatterplot x-axis variable"></select></label>
+            <label><span>Y:</span><select id="scatter-y-metric" aria-label="Scatterplot y-axis variable"></select></label>
+            <label><select id="scatter-zone-filter" aria-label="Select radon zone in all dashboard views"><option value="all">All Zones</option><option value="1">Zone 1</option><option value="2">Zone 2</option><option value="3">Zone 3</option></select></label>
+          </div>
+        </div>
+        <div id="scatter-chart" class="chart"></div>
+        <div class="chart-footer">
+          <p class="footnote" id="scatter-note">Brush to link counties.</p>
+          <div id="scatter-key" class="zone-legend" aria-label="Scatterplot color key"></div>
+        </div>
+      </article>
+      <!-- Shows pairwise Pearson correlations. -->
+      <article class="panel correlation-panel">
+        <div class="panel-heading">
+          <div><h2>Correlation Matrix</h2><p id="corr-subtitle">Pearson correlation</p></div>
+          <select aria-label="Matrix variables" id="matrix-set">
+            <option value="health">Health</option>
+            <option value="context">Socioeconomic</option>
+          </select>
+        </div>
+        <div id="corr-chart" class="chart"></div>
+        <p class="footnote matrix-key"><span id="matrix-key"><b>SP</b> Smoking · <b>AP</b> Asthma · <b>CO</b> COPD · <b>LCI</b> Cancer Incidence · <b>LCD</b> Cancer Death Rate</span><span>Click a cell to plot the pair. Correlation does not establish causation.</span></p>
+      </article>
+      <!-- Displays county profiles with draggable axis titles. -->
+      <article class="panel">
+        <div class="panel-heading parallel-panel-heading">
+          <div class="parallel-heading-copy"><h2>Parallel Coordinates</h2><p class="panel-subtitle" id="parallel-subtitle">County health profiles</p></div>
+          <select id="parallel-zone-filter" aria-label="Select shared radon zone in all dashboard views"><option value="all">All Zones</option><option value="1">Zone 1</option><option value="2">Zone 2</option><option value="3">Zone 3</option></select>
+        </div>
+        <div class="profile-tools">
+          <button id="clear-ranges" hidden>Clear ranges</button>
+          <button id="bundle-toggle" aria-controls="bundle-settings" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 5h3m4 0h7M1 11h7m4 0h3"/><circle cx="6" cy="5" r="2"/><circle cx="10" cy="11" r="2"/>
+            </svg> Bundling
+          </button>
+        </div>
+        <div id="bundle-settings" hidden role="group" aria-label="Line bundling">
+          <label>Group by <select id="profile-group">
+            <option value="zone">Radon zone</option>
+            <option value="setting">Urban / rural</option>
+            <option value="income">Income</option>
+            <option value="poverty">Poverty</option>
+          </select></label>
+          <label>Strength (β) <input id="bundle-strength" type="range" min="0" max="100" value="80"><output for="bundle-strength">80%</output></label>
+          <label>Smoothness <input id="bundle-smooth" type="range" min="0" max="100" value="70"><output for="bundle-smooth">70%</output></label>
+        </div>
+        <div id="parallel-chart" class="chart parallel-chart"></div>
+        <div class="chart-footer">
+          <p class="footnote">Drag along an axis to select. Click outside the range to clear it. Drag titles to reorder. Prevalence in %, cancer rates per 100k.</p>
+          <div id="profile-key" aria-label="Highlight a group"></div>
+        </div>
+      </article>
+      <!-- Plots the first two principal components. -->
+      <article class="panel">
+        <div class="panel-heading"><div><h2>PCA Projection</h2><p id="pca-subtitle">Standardized county profiles</p></div></div>
+        <div id="pca-chart" class="chart"></div>
+        <div id="pca-zone-color-key" class="zone-legend" aria-label="Radon zone color key for PCA projection"></div>
+        <p class="footnote">PCA uses complete standardized health profiles. Other zones stay faint for comparison; brush selects the active zone.</p>
+      </article>
+    </section>
+  </main>
+  <!-- Provides a shared tooltip for SVG and canvas charts. -->
+  <div id="tooltip" class="tooltip" role="status"></div>
+  <!-- Opens source links in a new tab. -->
+  <dialog id="sources" aria-labelledby="sources-title">
+    <form method="dialog">
+      <h2 id="sources-title">Data Sources</h2>
+      <button autofocus>Close</button>
+    </form>
+    <section>
+      <h3>Lung.com</h3>
+      <p>Original county-level dataset. The dashboard uses corrected NCI incidence rates.</p>
+      <div class="source-links">
+        <a href="https://lung.com/data/downloads" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View dataset at Lung.com">View dataset</a>
+      </div>
+    </section>
+    <section>
+      <h3>U.S. Environmental Protection Agency (EPA)</h3>
+      <p>County-level radon potential classifications.</p>
+      <div class="source-links">
+        <a href="https://www.epa.gov/radon/epa-map-radon-zones-0" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View source at U.S. Environmental Protection Agency (EPA)">View source</a>
+      </div>
+    </section>
+    <section>
+      <h3>National Cancer Institute (NCI)</h3>
+      <p>Lung cancer incidence and mortality rates.</p>
+      <div class="source-links">
+        <a href="https://statecancerprofiles.cancer.gov/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View source at National Cancer Institute (NCI)">View source</a>
+      </div>
+    </section>
+    <section>
+      <h3>CDC PLACES</h3>
+      <p>Smoking, asthma and COPD prevalence estimates.</p>
+      <div class="source-links">
+        <a href="https://www.cdc.gov/places/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View source at CDC PLACES">View source</a>
+      </div>
+    </section>
+    <section>
+      <h3>U.S. Census Bureau</h3>
+      <p>Median household income and poverty estimates.</p>
+      <div class="source-links">
+        <a href="https://www.census.gov/data/datasets/2023/demo/saipe/2023-state-and-county.html" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View source at U.S. Census Bureau">View source</a>
+      </div>
+    </section>
+    <section>
+      <h3>U.S. Department of Agriculture (USDA)</h3>
+      <p>Rural-Urban Continuum Codes obtained through NCI SEER.</p>
+      <div class="source-links">
+        <a href="https://ers.usda.gov/data-products/rural-urban-continuum-codes/documentation" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="View source at U.S. Department of Agriculture (USDA)">View source</a>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="help" aria-labelledby="guide-title">
+    <form method="dialog"><h2 id="guide-title">How to read the explorer</h2><button>Close</button></form>
+    <h3>What do the zones mean?</h3>
+    <p>EPA zones describe county radon potential. Zone 1 is highest, 2 is moderate and 3 is lowest. A county zone cannot tell you the radon level inside a home.</p>
+    <h3>Compare counties</h3>
+    <p>Start with lung cancer incidence, then try deaths on the Y axis. Each dot represents one reporting county. Within each zone the dots spread sideways to reduce overlap. Their horizontal order inside a zone has no meaning.</p>
+    <p>Use Group by in Health by Radon Zone to recolor the scatterplot and split the bars. Bars give equal weight to every reporting county. Hover for counts. Click a bar to focus on its whole zone. All zones remain in the bars for comparison unless a brush narrows the data.</p>
+    <h3>Explore context</h3>
+    <p>Urban and rural are shorthand for metro (USDA codes 1–3) and nonmetro (4–9). Both can contain a mix of neighborhoods. Income is county median household income in 2023 dollars. Poverty is the percentage of people below the poverty threshold. The $60,000 and 15% splits are exploratory choices.</p>
+    <p>Gray dots mark missing group values and are excluded from grouped means. For Connecticut the source boundaries differ. Kalawao County has no Census estimates here. Use View counties to inspect and export records.</p>
+    <h3>Follow a selection</h3>
+    <p>Click states or open County filters to select states, county type, income and poverty. Drag a rectangle on either point plot. The active count, means, correlations and county table follow the selection. Map outlines show where selected counties are located. Radon percentages always use all counties in each state. Health maps weight reporting counties by population within the state and context filters.</p>
+    <p>The matrix uses available pairs. The parallel plot samples up to 260 complete profiles before brushing. Axis ranges select all complete profiles matching every range, including counties outside the sample. Hover over or focus a legend entry to highlight its group. Open Bundling to adjust strength (β) and smoothness. Strength pulls lines toward group centers, spaced apart between axes for visibility. Smoothness rounds the bends. Set both to zero for straight lines. Read values on the axes, each with its own scale. PCA summarizes five standardized health measures. Similar dots have similar scores on two components. Changing state or context refits PCA. Zone selection only changes emphasis.</p>
+    <h3>Limits and sources</h3>
+    <p>County associations cannot establish causation or individual risk. NCI reports age-adjusted lung and bronchus cancer rates per 100,000. Incidence covers 2019–2023 and mortality covers 2020–2024. State health summaries are population-weighted county averages.</p>
+    <p>CDC PLACES estimates use 2023 data except for Kentucky, Pennsylvania and Loving County, Texas, which use 2022. Connecticut percentages are estimates from planning regions. Seven Alaska areas use historical EPA zones. See README.md for the sources and calculations.</p>
+  </dialog>
+  <dialog id="details" aria-labelledby="table-title">
+    <form method="dialog"><h2 id="table-title">Active counties</h2><button>Close</button></form>
+    <div class="search"><input id="query" type="search" placeholder="County, state or FIPS" aria-label="Search active counties">
+      <span id="matches" aria-live="polite"></span><button class="primary" id="download">Export CSV</button></div>
+    <div class="scroll"><table><thead><tr id="columns"></tr></thead><tbody id="county-rows"></tbody></table></div>
+    <p>Age-adjusted rates per 100,000 cover 2019–2023 for incidence and 2020–2024 for deaths. A dash means unavailable.</p>
+  </dialog>
+  <script src="data/dashboard-data.js"></script>
+  <script src="main.js?v=pcp2"></script>
+</body>
+</html>
